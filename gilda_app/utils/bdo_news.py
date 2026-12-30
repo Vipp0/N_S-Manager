@@ -1,12 +1,28 @@
-"""Avvisi ufficiali di Black Desert (NA/EU) letti da bdoalerts.net, in particolare gli
-annunci di manutenzione. Nessuna stima: la data di una manutenzione si ricava solo dal
-titolo dell'avviso ufficiale (es. "September 30 (Wed) Maintenance"); l'orario non c'è
-nei dati e resta nella pagina dell'avviso, raggiungibile dal link."""
+"""Avvisi ufficiali di Black Desert (NA/EU), in particolare gli annunci di manutenzione.
+Si leggono direttamente dalla bacheca del sito ufficiale (nessuna chiave, nessun servizio
+esterno in mezzo). Nessuna stima: la data di una manutenzione si ricava solo dal titolo
+dell'avviso (es. "September 30 (Wed) Maintenance"); l'orario non c'è nell'elenco e resta
+nella pagina dell'avviso, raggiungibile dal link (vedi bdo_notice.py).
+
+Se il sito cambia aspetto la pagina si scarica ma non si trova più nessun avviso: in quel
+caso si solleva ERROR_SITE_CHANGED e il programma mette le notizie in standby (vedi
+MainWindow._on_news) invece di riprovare ogni cinque minuti."""
+import html as html_lib
+import http.client
 import re
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from gilda_app.utils.bdoalerts_api import ERROR_BAD_RESPONSE, ApiError, api_get
+from gilda_app.utils.bdo_notice import is_official_url
+from gilda_app.utils.bdoalerts_api import ERROR_BAD_RESPONSE, ERROR_NETWORK, ApiError
+
+SITE_NEWS_URL = "https://www.naeu.playblackdesert.com/en-US/News/Notice"
+FETCH_TIMEOUT_SECONDS = 10
+MAX_PAGE_BYTES = 2_000_000
+# La pagina si scarica ma non ha più la forma attesa (o il sito non la serve più): serve una correzione.
+ERROR_SITE_CHANGED = "site_changed"
 
 NOTICES_BOARD_TYPE = 1
 NEWS_LIMIT = 10
@@ -123,5 +139,50 @@ def upcoming_maintenance(items: list[NewsItem], today: date) -> NewsItem | None:
     return candidates[0] if candidates else None
 
 
-def fetch_news(api_key: str, board_type: int = NOTICES_BOARD_TYPE, limit: int = NEWS_LIMIT) -> list[NewsItem]:
-    return parse_news(api_get("/api/news", api_key, {"board_type": board_type, "limit": limit}))
+_LIST_ITEM_RE = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S | re.I)
+_HREF_RE = re.compile(r'href="([^"]+)"')
+_TITLE_RE = re.compile(r'<span class="line_clamp">(.*?)</span>', re.S)
+_DATE_RE = re.compile(r'<span class="date">(.*?)</span>', re.S)
+
+
+def parse_news_page(page: str) -> list[NewsItem]:
+    """Gli avvisi dell'elenco della bacheca (solo le voci con il link "Detail": il carosello in
+    cima alla pagina ripete gli stessi avvisi con un'altra struttura e non si legge). Solleva
+    ApiError(ERROR_SITE_CHANGED) se non se ne trova nessuno: è il segno che il sito è cambiato."""
+    rows = []
+    for block in _LIST_ITEM_RE.findall(page):
+        if 'name="btnDetail"' not in block:
+            continue
+        href, title, posted = _HREF_RE.search(block), _TITLE_RE.search(block), _DATE_RE.search(block)
+        if not (href and title):
+            continue
+        url = html_lib.unescape(href.group(1)).strip()
+        rows.append(
+            {
+                "title": html_lib.unescape(re.sub(r"<[^>]+>", "", title.group(1))).strip(),
+                # L'indirizzo si apre nel browser: solo pagine del sito ufficiale.
+                "url": url if is_official_url(url) else "",
+                "date_posted": html_lib.unescape(posted.group(1)).strip() if posted else "",
+            }
+        )
+    items = parse_news({"updates": rows})
+    if not items:
+        raise ApiError(ERROR_SITE_CHANGED)
+    return items
+
+
+def _download_page(url: str) -> str:
+    request = urllib.request.Request(url, headers={"User-Agent": "Night-Shade-Manager", "Accept-Language": "en-US"})
+    try:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+            return response.read(MAX_PAGE_BYTES).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        # Pagina sparita o accesso rifiutato: il sito è cambiato. Gli errori del server sono passeggeri.
+        raise ApiError(ERROR_SITE_CHANGED if exc.code in (403, 404, 410) else ERROR_NETWORK) from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException):
+        raise ApiError(ERROR_NETWORK) from None
+
+
+def fetch_news(board_type: int = NOTICES_BOARD_TYPE, limit: int = NEWS_LIMIT) -> list[NewsItem]:
+    """Gli ultimi `limit` avvisi della bacheca `board_type` (1 avvisi, 2 aggiornamenti). Solleva solo ApiError."""
+    return parse_news_page(_download_page(f"{SITE_NEWS_URL}?boardType={int(board_type)}"))[:limit]

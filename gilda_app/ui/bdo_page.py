@@ -200,8 +200,6 @@ class BdoPage(OrnamentedPage, QWidget):
         patch_layout.addWidget(self._patch_list)
         patch_layout.addWidget(CaptionLabel(tr("bdo.patch_hint"), patch_card))
         layout.addWidget(patch_card)
-        self.show_patch_error("no_key")
-
         news_card = CardWidget(self)
         news_layout = QVBoxLayout(news_card)
         news_layout.addWidget(StrongBodyLabel(tr("bdo.news_title"), news_card))

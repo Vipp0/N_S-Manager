@@ -175,27 +175,3 @@ def test_no_reason_for_ordinary_maintenance_and_long_reasons_are_cut():
 def test_reason_stops_at_the_next_section_and_ignores_bullets():
     html = with_reason(TEMPORARY, "- Fix the crash when opening the map.")
     assert bn.parse_schedule(html, date(2026, 10, 23)).reason == "Fix the crash when opening the map."
-
-
-# -- patch notes: stessa chiamata delle news, altra bacheca ------------------------------
-def test_patch_notes_use_the_updates_board():
-    from gilda_app.utils import bdo_news as news
-
-    seen = {}
-
-    def fake_api_get(path, key, params=None, **kw):
-        seen["params"] = (path, params)
-        return {"updates": [
-            {"title": "Patch Notes - October 22, 2026", "url": "https://www.naeu.playblackdesert.com/p", "date_posted": "Oct 22, 2026 (UTC)"},
-            {"title": "[Black Desert+] Update Details - October 14, 2026", "url": "", "date_posted": "Oct 14, 2026 (UTC)"},
-        ]}
-
-    with patch.object(news, "api_get", fake_api_get):
-        items = news.fetch_news("k", news.PATCH_NOTES_BOARD_TYPE, news.PATCH_NOTES_LIMIT)
-    assert seen["params"] == ("/api/news", {"board_type": 2, "limit": 3})
-    assert [i.title for i in items][0] == "Patch Notes - October 22, 2026" and items[0].posted == date(2026, 10, 22)
-    assert not any(i.is_maintenance for i in items)  # le patch notes non sono avvisi di manutenzione
-    # le notizie normali continuano a usare la bacheca degli avvisi
-    with patch.object(news, "api_get", fake_api_get):
-        news.fetch_news("k")
-    assert seen["params"][1]["board_type"] == 1

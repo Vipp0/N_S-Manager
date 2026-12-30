@@ -10,14 +10,21 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 
+def _offline_news(*args, **kwargs):
+    from gilda_app.utils.bdoalerts_api import ERROR_NETWORK, ApiError
+
+    raise ApiError(ERROR_NETWORK)
+
+
 @pytest.fixture
 def window(qapp, tmp_path, monkeypatch):
     from gilda_app.db.database import connect
     from gilda_app.ui import main_window as mw
 
-    # Niente rete: né le festività né il controllo aggiornamenti devono partire durante il test.
+    # Niente rete: né le festività né il controllo aggiornamenti né le notizie devono partire durante il test.
     monkeypatch.setattr(mw, "refresh_holidays_if_needed", lambda path: False)
     monkeypatch.setattr(mw, "fetch_latest_release", lambda: None)
+    monkeypatch.setattr(mw, "fetch_news", _offline_news)
     db = tmp_path / "gilda.db"
     from qfluentwidgets import setThemeColor, themeColor
 
@@ -58,6 +65,65 @@ def test_main_dialogs_build(qapp, window):
     CalendarEventDialog(window)
     ChangelogDialog(window)
     WhatsNewDialog(window, [max(WHATS_NEW, key=lambda v: tuple(int(p) for p in v.split(".")))])
+
+
+def test_news_go_into_standby_when_the_site_changes_and_retry_on_demand(qapp, window, monkeypatch):
+    import time
+
+    from gilda_app.ui import main_window as mw
+    from gilda_app.ui.server_status_footer import describe_error
+    from gilda_app.utils.bdo_news import ERROR_SITE_CHANGED
+    from gilda_app.utils.bdoalerts_api import ApiError
+
+    calls = []
+
+    def changed_site(*args, **kwargs):
+        calls.append(args)
+        raise ApiError(ERROR_SITE_CHANGED)
+
+    def settle():
+        deadline = time.time() + 5
+        while window._news_busy and time.time() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+
+    settle()  # il giro dell'avvio (senza rete) deve essere finito
+    monkeypatch.setattr(mw, "fetch_news", changed_site)
+    window._refresh_news()
+    settle()
+    assert window._news_standby_until is not None
+    assert window.bdo_page._upcoming.text() == describe_error(ERROR_SITE_CHANGED)[0]
+    asked = len(calls)
+    window._refresh_news()  # in standby non parte nessuna richiesta
+    settle()
+    assert len(calls) == asked
+    window._refresh_news_now()  # il pulsante Aggiorna riprova subito
+    settle()
+    assert len(calls) > asked
+
+
+def test_news_work_without_an_api_key(qapp, window, monkeypatch):
+    import time
+
+    from gilda_app.ui import main_window as mw
+    from gilda_app.utils.bdo_news import NewsItem
+
+    item = NewsItem("Prova avviso", "https://www.naeu.playblackdesert.com/x", None, False, None)
+    monkeypatch.setattr(mw, "fetch_news", lambda *args, **kwargs: [item])
+    deadline = time.time() + 5
+    while window._news_busy and time.time() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    window._news_standby_until = None
+    window._refresh_server_status()  # nessuna chiave salvata
+    deadline = time.time() + 5
+    while window._news_busy and time.time() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    qapp.processEvents()
+    assert "Prova avviso" in window.bdo_page._news_list.text()
+    assert window._server_error == "no_key"  # lo stato dei server resta in attesa di una chiave
 
 
 def test_bdo_page_maintenance_block_shows_and_hides(qapp, window):
@@ -218,7 +284,8 @@ def test_seasonal_splash_and_startup_helper(qapp, tmp_path):
     set_setting(conn, "season_mode", "off")
     conn.close()
     assert app_main._start_seasonal_splash(db) is None  # tema spento: resta la schermata normale
-    assert app_main._start_seasonal_splash(tmp_path / "nuovo.db") is None or SEASONS[0].contains(__import__("datetime").date.today())
+    today = __import__("datetime").date.today()
+    assert app_main._start_seasonal_splash(tmp_path / "nuovo.db") is None or any(s.contains(today) for s in SEASONS)
 
 
 def test_event_log_page_lists_operations_with_colors_filter_and_search(qapp, window):
@@ -389,6 +456,7 @@ def test_the_saved_accent_colour_is_used_at_startup(qapp, tmp_path, monkeypatch)
 
     monkeypatch.setattr(mw, "refresh_holidays_if_needed", lambda path: False)
     monkeypatch.setattr(mw, "fetch_latest_release", lambda: None)
+    monkeypatch.setattr(mw, "fetch_news", _offline_news)
     db = tmp_path / "gilda.db"
     conn = connect(db)
     set_setting(conn, "season_mode", "off")
@@ -777,6 +845,7 @@ def test_info_rows_have_room_and_the_timer_lines_are_spaced_like_them(qapp, wind
 def test_dashboard_cover_texts_follow_the_accent_color(qapp, window):
     """La scritta "Ingressi negli ultimi 30 giorni" e il pallino della legenda portano il colore d'accento nel
     foglio di stile: cambiandolo in Impostazioni devono cambiare subito, senza aspettare un riavvio."""
+    window.settings_page.season_mode_changed.emit("off")  # in periodo di festa vincerebbe il colore del tema
     window.dashboard_page.refresh()
     hero = window.dashboard_page._hero
     window.settings_page.accent_changed.emit("blue")

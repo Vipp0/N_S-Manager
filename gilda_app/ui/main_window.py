@@ -98,7 +98,13 @@ from gilda_app.version import __version__
 from gilda_app.utils.icons import ban_icon
 from gilda_app.utils.paths import app_dir, backups_dir
 from gilda_app.utils.bdo_guild import compare_guild, fetch_guild
-from gilda_app.utils.bdo_news import PATCH_NOTES_BOARD_TYPE, PATCH_NOTES_LIMIT, fetch_news, upcoming_maintenances
+from gilda_app.utils.bdo_news import (
+    ERROR_SITE_CHANGED,
+    PATCH_NOTES_BOARD_TYPE,
+    PATCH_NOTES_LIMIT,
+    fetch_news,
+    upcoming_maintenances,
+)
 from gilda_app.utils.bdo_notice import PublishedSchedule, fetch_schedule
 from gilda_app.utils.bdo_timers import fetch_boss_timers, fetch_reset_timers
 from gilda_app.utils.bdoalerts_api import ERROR_BAD_RESPONSE, ERROR_NO_KEY, ApiError
@@ -151,6 +157,9 @@ NOTICE_REFRESH_SOON = timedelta(minutes=15)
 NOTICE_REFRESH_LATER = timedelta(hours=6)
 # Le patch notes escono una volta a settimana: basta rileggerle ogni ora.
 PATCH_NOTES_REFRESH = timedelta(hours=1)
+# Se il sito ufficiale cambia struttura le notizie vanno in standby: si riprova solo ogni ora
+# (o subito, con il pulsante Aggiorna) invece che ogni cinque minuti, in attesa di una correzione.
+NEWS_STANDBY = timedelta(hours=1)
 
 
 class _HolidayRefreshSignal(QObject):
@@ -261,7 +270,7 @@ class MainWindow(FluentWindow):
 
         self.bdo_page = BdoPage(self)
         self.bdo_page.setObjectName("page_bdo")
-        self.bdo_page.refresh_requested.connect(self._refresh_server_status)
+        self.bdo_page.refresh_requested.connect(self._refresh_news_now)
         self.bdo_page.estimate_extend_requested.connect(self._extend_estimate)
         self.bdo_page.estimate_finished_requested.connect(self._finish_estimate)
         self.addSubInterface(self.bdo_page, FIF.GLOBE, tr("nav.bdo"))
@@ -541,6 +550,8 @@ class MainWindow(FluentWindow):
         self._patch_signal = _PatchSignal()
         self._patch_signal.finished.connect(self._on_patch_notes)
         self._patch_last_fetch: datetime | None = None
+        self._news_busy = False
+        self._news_standby_until: datetime | None = None  # sito cambiato: niente richieste fino a quest'ora
         # Proroga (+1 ora) e "già finita" segnalate a mano, per data di manutenzione: restano solo in memoria.
         self._estimate_adjust: dict[date, tuple[timedelta, datetime | None]] = {}
         # Per regione: quando l'API ha visto i server tornare online dopo una manutenzione (banner verde).
@@ -612,7 +623,9 @@ class MainWindow(FluentWindow):
     def _refresh_server_status(self) -> None:
         """Richiesta in un thread a parte (mai bloccare l'interfaccia). La chiave si
         legge qui, nel thread Qt, perché la connessione sqlite non è usabile altrove.
-        Senza chiave non parte nessuna richiesta."""
+        Senza chiave non parte nessuna richiesta a bdoalerts (stato server, timer, gilda);
+        le notizie dal sito ufficiale partono comunque."""
+        self._refresh_news()  # le notizie vengono dal sito ufficiale: non servono la chiave
         api_key = get_setting(self.conn, API_KEY_SETTING)
         if not api_key:
             self._on_server_status(ERROR_NO_KEY)
@@ -622,13 +635,36 @@ class MainWindow(FluentWindow):
             return
         self._server_busy = True
         guild_name = get_setting(self.conn, GUILD_NAME_SETTING) or ""
-        now = datetime.now(timezone.utc)
-        patches_due = self._patch_last_fetch is None or now - self._patch_last_fetch >= PATCH_NOTES_REFRESH
         threading.Thread(
             target=self._server_status_worker,
-            args=(api_key, self._server_region(), guild_name, patches_due),
+            args=(api_key, self._server_region(), guild_name),
             daemon=True,
         ).start()
+
+    def _refresh_news_now(self) -> None:
+        """Il pulsante Aggiorna: riprova subito anche se le notizie sono in standby."""
+        self._news_standby_until = None
+        self._refresh_server_status()
+
+    def _refresh_news(self) -> None:
+        """Avvisi e patch notes dal sito ufficiale, in un thread a parte. In standby (sito cambiato) non parte niente."""
+        now = datetime.now(timezone.utc)
+        if self._news_busy or (self._news_standby_until is not None and now < self._news_standby_until):
+            return
+        self._news_busy = True
+        patches_due = self._patch_last_fetch is None or now - self._patch_last_fetch >= PATCH_NOTES_REFRESH
+        threading.Thread(target=self._news_worker, args=(patches_due,), daemon=True).start()
+
+    def _news_worker(self, patches_due: bool) -> None:
+        # Le patch notes sono secondarie e si emettono prima: _on_news (l'ultima) libera il thread per il giro dopo.
+        try:
+            if patches_due:
+                self._patch_signal.finished.emit(
+                    self._fetch_or_kind(fetch_news, PATCH_NOTES_BOARD_TYPE, PATCH_NOTES_LIMIT)
+                )
+            self._news_signal.finished.emit(self._fetch_or_kind(fetch_news))
+        except RuntimeError:  # la finestra è stata chiusa mentre si scaricava: niente da aggiornare
+            pass
 
     @staticmethod
     def _fetch_or_kind(fetch, *args):
@@ -642,14 +678,8 @@ class MainWindow(FluentWindow):
         except Exception:
             return ERROR_BAD_RESPONSE
 
-    def _server_status_worker(self, api_key: str, region: str, guild_name: str, patches_due: bool = False) -> None:
+    def _server_status_worker(self, api_key: str, region: str, guild_name: str) -> None:
         self._server_status_signal.finished.emit(self._fetch_or_kind(fetch_server_status, api_key))
-        # Gli avvisi sono secondari: se falliscono lo stato dei server resta com'è.
-        self._news_signal.finished.emit(self._fetch_or_kind(fetch_news, api_key))
-        if patches_due:
-            self._patch_signal.finished.emit(
-                self._fetch_or_kind(fetch_news, api_key, PATCH_NOTES_BOARD_TYPE, PATCH_NOTES_LIMIT)
-            )
         # Reset e boss: l'API accetta il nome della regione con il trattino basso.
         api_region = region.replace("-", "_")
         resets = self._fetch_or_kind(fetch_reset_timers, api_key, api_region)
@@ -772,6 +802,9 @@ class MainWindow(FluentWindow):
             self.bdo_page.show_patch_notes(result)
 
     def _on_news(self, result) -> None:
+        self._news_busy = False
+        if result == ERROR_SITE_CHANGED:  # la pagina non ha più la forma attesa: standby fino alla prossima ora
+            self._news_standby_until = datetime.now(timezone.utc) + NEWS_STANDBY
         self._news_items = [] if isinstance(result, str) else result
         if isinstance(result, str):
             self.bdo_page.show_news_error(result)
@@ -806,9 +839,6 @@ class MainWindow(FluentWindow):
         if isinstance(result, str):
             self._server_error = result
             self.bdo_page.show_error(result)
-            if result == ERROR_NO_KEY:
-                self.bdo_page.show_news_error(result)
-                self.bdo_page.show_patch_error(result)
         else:
             self._server_error = None
             now = datetime.now(timezone.utc)

@@ -1,9 +1,110 @@
+import urllib.error
 from datetime import date
+from unittest.mock import patch
 
 import pytest
 
-from gilda_app.utils.bdo_news import parse_news, upcoming_maintenance
-from gilda_app.utils.bdoalerts_api import ApiError
+from gilda_app.utils import bdo_news as news
+from gilda_app.utils.bdo_news import ERROR_SITE_CHANGED, parse_news, parse_news_page, upcoming_maintenance
+from gilda_app.utils.bdoalerts_api import ERROR_NETWORK, ApiError
+
+OFFICIAL = "https://www.naeu.playblackdesert.com/News/Notice/Detail?groupContentNo="
+
+
+def news_page(*rows):
+    """Una pagina della bacheca come la serve il sito: il carosello in cima (da ignorare) e poi l'elenco."""
+    carousel = "".join(
+        f'<div class="news_item"><a href="{url}" name="btnDetail"><div class="row">'
+        f'<div class="title_area"><span class="title line_clamp">{title}</span></div></div></a></div>'
+        for title, url, _ in rows[:1]
+    )
+    items = "".join(
+        f'<li><a href="{url}" style="cursor:pointer;" name="btnDetail" data-boardno="1"><p class="img_area"></p>'
+        f'<div class="desc_area"><strong class="title"><span class="line_clamp">{title}</span>\n'
+        f'<span class="desc">x</span><span class="date">{posted}</span></strong></div></a></li>'
+        for title, url, posted in rows
+    )
+    return (
+        "<html><body><ul><li><a href='/menu'>Menu</a></li></ul>"
+        f'<div class="news_list">{carousel}</div><ul class="thumb_nail_list">{items}</ul></body></html>'
+    )
+
+
+def test_news_page_is_read_from_the_list_and_not_from_the_carousel():
+    page = news_page(
+        ("December 31 (Thu) Maintenance", OFFICIAL + "11031&countryType=en-US", "Dec 29, 2026 (UTC)"),
+        ("Adventurers&#39; Oasis: 2027 Anniversary Fiesta", OFFICIAL + "11029", "Dec 24, 2026 (UTC)"),
+        ("December 24 (Thu) Central Market Maintenance", OFFICIAL + "11011", "Dec 24, 2026 (UTC)"),
+    )
+    items = parse_news_page(page)
+    assert len(items) == 3  # il carosello e il menu non contano
+    assert items[0].title == "December 31 (Thu) Maintenance"
+    assert items[0].maintenance_date == date(2026, 12, 31) and items[0].posted == date(2026, 12, 29)
+    assert items[0].url == OFFICIAL + "11031&countryType=en-US" and items[0].affects_servers
+    assert items[1].title == "Adventurers' Oasis: 2027 Anniversary Fiesta" and not items[1].is_maintenance
+    assert items[2].is_maintenance and not items[2].affects_servers
+
+
+def test_news_page_keeps_only_links_to_the_official_site():
+    items = parse_news_page(news_page(("Qualcosa", "https://altro-sito.example/x", "Dec 29, 2026 (UTC)")))
+    assert items[0].title == "Qualcosa" and items[0].url == ""
+
+
+def test_news_page_without_notices_means_the_site_changed():
+    for page in ("", "<html><body>Pagina nuova</body></html>", "<ul><li>solo menu</li></ul>"):
+        with pytest.raises(ApiError) as caught:
+            parse_news_page(page)
+        assert caught.value.kind == ERROR_SITE_CHANGED
+
+
+def test_fetch_news_reads_the_requested_board_and_cuts_to_the_limit():
+    seen = []
+
+    def fake_download(url):
+        seen.append(url)
+        return news_page(*[(f"Titolo {n}", OFFICIAL + str(n), "Dec 29, 2026 (UTC)") for n in range(30)])
+
+    with patch.object(news, "_download_page", fake_download):
+        assert len(news.fetch_news()) == news.NEWS_LIMIT
+        assert len(news.fetch_news(news.PATCH_NOTES_BOARD_TYPE, news.PATCH_NOTES_LIMIT)) == news.PATCH_NOTES_LIMIT
+    assert seen[0].endswith("?boardType=1") and seen[1].endswith("?boardType=2")
+
+
+def _http_error(code):
+    return urllib.error.HTTPError("https://x", code, "x", {}, None)
+
+
+@pytest.mark.parametrize("failure, kind", [
+    (_http_error(404), ERROR_SITE_CHANGED),
+    (_http_error(403), ERROR_SITE_CHANGED),
+    (_http_error(503), ERROR_NETWORK),
+    (urllib.error.URLError("offline"), ERROR_NETWORK),
+    (TimeoutError(), ERROR_NETWORK),
+])
+def test_download_errors_become_a_kind_the_window_understands(failure, kind):
+    with patch.object(news.urllib.request, "urlopen", side_effect=failure):
+        with pytest.raises(ApiError) as caught:
+            news._download_page("https://www.naeu.playblackdesert.com/x")
+    assert caught.value.kind == kind
+
+
+def test_patch_notes_use_the_updates_board():
+    seen = []
+
+    def fake_download(url):
+        seen.append(url)
+        return news_page(
+            ("Patch Notes - October 22, 2026", OFFICIAL + "1", "Oct 22, 2026 (UTC)"),
+            ("[Black Desert+] Update Details - October 14, 2026", OFFICIAL + "2", "Oct 14, 2026 (UTC)"),
+            ("Pearl Shop Update - October 8, 2026", OFFICIAL + "3", "Oct 8, 2026 (UTC)"),
+            ("Patch Notes - October 1, 2026", OFFICIAL + "4", "Oct 1, 2026 (UTC)"),
+        )
+
+    with patch.object(news, "_download_page", fake_download):
+        items = news.fetch_news(news.PATCH_NOTES_BOARD_TYPE, news.PATCH_NOTES_LIMIT)
+    assert seen[0].endswith("?boardType=2")
+    assert [i.title for i in items][0] == "Patch Notes - October 22, 2026" and items[0].posted == date(2026, 10, 22)
+    assert not any(i.is_maintenance for i in items)  # le patch notes non sono avvisi di manutenzione
 
 PAYLOAD = {
     "updates": [

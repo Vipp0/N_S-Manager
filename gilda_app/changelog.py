@@ -6,6 +6,13 @@ usa il programma, non i dettagli tecnici del come."""
 
 CHANGELOG: list[dict] = [
     {
+        "version": "3.0.3",
+        "date": "30-12-2026",
+        "notes": [
+            "Scheda BDO: avvisi, manutenzioni e patch notes ora si leggono direttamente dal sito ufficiale del gioco, senza bisogno di una chiave API (prima passavano da bdoalerts.net). L'orario preciso della manutenzione si legge dall'avviso come prima. Se il sito del gioco cambia aspetto e il programma non riesce più a leggerlo, le notizie vanno in pausa con un messaggio chiaro e si riprova ogni ora (o subito con il pulsante Aggiorna), senza che il resto del programma ne risenta. Lo stato dei server, i timer e i dati della gilda usano ancora la chiave.",
+        ],
+    },
+    {
         "version": "3.0.2",
         "date": "09-11-2026",
         "notes": [

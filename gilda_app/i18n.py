@@ -871,6 +871,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "API key not set (Settings → BDO servers)",
     },
     "server.error.auth": {"it": "Chiave API non valida", "en": "Invalid API key"},
+    "server.error.site_changed": {
+        "it": "Il sito del gioco è cambiato: notizie in pausa, serve un aggiornamento del programma. Riprovo ogni ora.",
+        "en": "The game website has changed: news are paused until the program is updated. Retrying every hour.",
+    },
     "server.error.rate_limit": {"it": "Troppe richieste, riprovo più tardi", "en": "Too many requests, will retry later"},
     "server.error.network": {"it": "Servizio non raggiungibile", "en": "Service unreachable"},
     "server.error.bad_response": {"it": "Risposta non valida dal servizio", "en": "Invalid response from the service"},
