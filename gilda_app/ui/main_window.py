@@ -117,12 +117,12 @@ from gilda_app.utils.bdo_schedule import (
 from gilda_app.utils.bdoalerts_api import ERROR_BAD_RESPONSE, ERROR_NO_KEY, ApiError
 from gilda_app.utils.maintenance_estimate import (
     ACTIVE,
-    BACK_ONLINE_BANNER,
     ESTIMATED_REGIONS,
     OVER,
     Estimate,
     adjustable,
     apply_estimate,
+    baseline_statuses,
     estimate_for,
     parse_config,
     parse_temporary_hours,
@@ -132,7 +132,7 @@ from gilda_app.utils.maintenance_estimate import (
 )
 from gilda_app.utils.error_log import LOG_NAME, write_entry
 from gilda_app.utils.restart import restart_app
-from gilda_app.utils.server_status import DEFAULT_REGION, RegionStatus, fetch_server_status
+from gilda_app.utils.server_status import DEFAULT_REGION, RegionStatus
 from gilda_app.utils import updater
 from gilda_app.utils.update_check import RELEASES_PAGE_URL, ReleaseInfo, fetch_latest_release, is_newer
 
@@ -180,11 +180,6 @@ class _HolidayRefreshSignal(QObject):
 
 class _UpdateCheckSignal(QObject):
     finished = Signal(object)  # ReleaseInfo oppure None
-
-
-class _ServerStatusSignal(QObject):
-    # Porta al thread Qt o il dict delle regioni o il "kind" dell'errore (str).
-    finished = Signal(object)
 
 
 class _NewsSignal(QObject):
@@ -543,9 +538,9 @@ class MainWindow(FluentWindow):
         # footer in una colonna, così la striscia sta sotto il contenuto e non sotto
         # anche la barra di navigazione. widgetLayout non è API documentata: se cambiasse
         # struttura in una versione futura, il footer semplicemente non compare.
-        self._server_statuses: dict = {}
-        self._server_error: str | None = ERROR_NO_KEY
-        self._server_busy = False
+        # Stato dei server dedotto dagli avvisi di manutenzione (vedi maintenance_estimate.py).
+        self._server_statuses: dict = baseline_statuses()
+        self._guild_busy = False
         self._upcoming_maintenance: str | None = None
         self._upcoming_maintenance_date: date | None = None
         self._upcoming_maintenance_temporary = False  # l'avviso è una manutenzione temporanea (più breve)
@@ -562,12 +557,8 @@ class MainWindow(FluentWindow):
         self._news_standby_until: datetime | None = None  # sito cambiato: niente richieste fino a quest'ora
         # Proroga (+1 ora) e "già finita" segnalate a mano, per data di manutenzione: restano solo in memoria.
         self._estimate_adjust: dict[date, tuple[timedelta, datetime | None]] = {}
-        # Per regione: quando l'API ha visto i server tornare online dopo una manutenzione (banner verde).
-        self._back_online_at: dict[str, datetime] = {}
         self._maintenance_seen_live = False  # vera anche per un attimo: evita che l'avviso
         # torni "annunciata" appena finisce, lo stesso giorno in cui è cominciata davvero.
-        self._server_status_signal = _ServerStatusSignal()
-        self._server_status_signal.finished.connect(self._on_server_status)
         self._resets = None
         self._bosses = None
         self._timers_error: str | None = None
@@ -600,7 +591,7 @@ class MainWindow(FluentWindow):
             self.update_strip = None
         self._update_server_footer()
         self._server_timer = QTimer(self)
-        self._server_timer.timeout.connect(self._refresh_server_status)
+        self._server_timer.timeout.connect(self._refresh_bdo)
         self._server_timer.start(SERVER_STATUS_INTERVAL_MS)
         # Reset, ciclo e boss si calcolano nel programma dagli orari fissi del gioco, ogni mezzo minuto.
         self._timers_tick = QTimer(self)
@@ -609,7 +600,7 @@ class MainWindow(FluentWindow):
         self._timers_tick.timeout.connect(self._update_server_footer)
         self._timers_tick.start(TIMERS_TICK_MS)
         self._refresh_timers()
-        self._refresh_server_status()
+        self._refresh_bdo()
 
         # Il programma resta spesso aperto per giorni: senza questo controllo, "oggi" nel
         # calendario e nella dashboard (evidenze, "Oggi/Domani", compleanni, anniversari...)
@@ -630,30 +621,28 @@ class MainWindow(FluentWindow):
     def _server_region(self) -> str:
         return get_setting(self.conn, SERVER_REGION_SETTING, DEFAULT_REGION) or DEFAULT_REGION
 
-    def _refresh_server_status(self) -> None:
-        """Richiesta in un thread a parte (mai bloccare l'interfaccia). La chiave si
-        legge qui, nel thread Qt, perché la connessione sqlite non è usabile altrove.
-        Senza chiave non parte nessuna richiesta a bdoalerts (stato server, gilda); le notizie dal
-        sito ufficiale partono comunque, e i timer si calcolano nel programma."""
-        self._refresh_news()  # le notizie vengono dal sito ufficiale: non servono la chiave
+    def _refresh_bdo(self) -> None:
+        """Aggiorna i dati della scheda BDO. Le notizie (sito ufficiale) partono sempre; stato dei server e
+        timer non hanno richieste da fare (si deducono dagli avvisi e dagli orari fissi). Resta solo il
+        confronto con la gilda, che passa da bdoalerts: la chiave si legge qui, nel thread Qt, perché la
+        connessione sqlite non è usabile altrove, e senza chiave non parte nessuna richiesta."""
+        self._refresh_news()
         api_key = get_setting(self.conn, API_KEY_SETTING)
-        if not api_key:
-            self._on_server_status(ERROR_NO_KEY)
+        if not api_key or self._guild_busy:
             return
-        if self._server_busy:
-            return
-        self._server_busy = True
         guild_name = get_setting(self.conn, GUILD_NAME_SETTING) or ""
+        if not guild_name:
+            self._on_guild("no_guild_name")
+            return
+        self._guild_busy = True
         threading.Thread(
-            target=self._server_status_worker,
-            args=(api_key, self._server_region(), guild_name),
-            daemon=True,
+            target=self._guild_worker, args=(api_key, self._server_region(), guild_name), daemon=True
         ).start()
 
     def _refresh_news_now(self) -> None:
         """Il pulsante Aggiorna: riprova subito anche se le notizie sono in standby."""
         self._news_standby_until = None
-        self._refresh_server_status()
+        self._refresh_bdo()
 
     def _refresh_news(self) -> None:
         """Avvisi e patch notes dal sito ufficiale, in un thread a parte. In standby (sito cambiato) non parte niente."""
@@ -682,7 +671,7 @@ class MainWindow(FluentWindow):
     def _fetch_or_kind(fetch, *args):
         """Il risultato di fetch(*args), oppure il "kind" dell'errore. Anche un imprevisto
         non previsto diventa un errore da mostrare: se il thread morisse in silenzio,
-        _server_busy resterebbe vero e i controlli successivi non partirebbero più."""
+        _news_busy o _guild_busy resterebbe vero e i controlli successivi non partirebbero più."""
         try:
             return fetch(*args)
         except ApiError as exc:
@@ -690,14 +679,14 @@ class MainWindow(FluentWindow):
         except Exception:
             return ERROR_BAD_RESPONSE
 
-    def _server_status_worker(self, api_key: str, region: str, guild_name: str) -> None:
-        self._server_status_signal.finished.emit(self._fetch_or_kind(fetch_server_status, api_key))
-        if guild_name:
+    def _guild_worker(self, api_key: str, region: str, guild_name: str) -> None:
+        try:
             self._guild_signal.finished.emit(self._fetch_or_kind(fetch_guild, api_key, region, guild_name))
-        else:
-            self._guild_signal.finished.emit("no_guild_name")
+        except RuntimeError:  # la finestra è stata chiusa mentre si scaricava: niente da aggiornare
+            pass
 
     def _on_guild(self, result) -> None:
+        self._guild_busy = False
         if isinstance(result, str):
             self._guild = None
             self._guild_error = result
@@ -738,7 +727,7 @@ class MainWindow(FluentWindow):
             set_setting(self.conn, GUILD_NAME_SETTING, name)
         else:
             delete_setting(self.conn, GUILD_NAME_SETTING)
-        self._refresh_server_status()
+        self._refresh_bdo()
 
     def _refresh_timers(self) -> None:
         """Reset, ciclo giorno/notte e boss, calcolati adesso dagli orari fissi del gioco (vedi bdo_schedule.py).
@@ -847,22 +836,7 @@ class MainWindow(FluentWindow):
         # (che dipendono da entrambi) si ricalcolano subito, senza aspettare il giro successivo.
         self._update_server_footer()
 
-    def _on_server_status(self, result) -> None:
-        self._server_busy = False
-        if isinstance(result, str):
-            self._server_error = result
-            self.bdo_page.show_error(result)
-        else:
-            self._server_error = None
-            now = datetime.now(timezone.utc)
-            for region, status in result.items():
-                before = self._server_statuses.get(region)
-                if before is not None and before.in_maintenance and not status.in_maintenance:
-                    self._back_online_at[region] = now  # l'API stessa li ha visti tornare: certo
-            self._server_statuses = result
-        self._update_server_footer()
-
-    # -- Stima della manutenzione (quando l'API dice "online" a server spenti) ----
+    # -- Stima della manutenzione (stato dei server dedotto dagli avvisi) ----
     def _estimate_config(self) -> tuple[int, int]:
         """(inizio a Los Angeles, durata in ore): la durata è quella delle manutenzioni temporanee
         se l'avviso in corso lo è."""
@@ -882,10 +856,15 @@ class MainWindow(FluentWindow):
         now = datetime.now(timezone.utc)
         shown = [(self._upcoming_notice_url, self._upcoming_maintenance_date)]
         shown += [(item.url, item.maintenance_date) for item in self._extra_pending()]
+        # Anche gli avvisi che con l'orario solito sarebbero già finiti: una manutenzione annunciata a
+        # giornata iniziata (temporanea, fuori orario) si riconosce solo leggendone l'orario vero.
+        shown += [(item.url, item.maintenance_date) for item in upcoming_maintenances(self._news_items, now.date())]
         for url, day in shown:
             if not url or day is None:
                 continue
             cached = self._notice_cache.get(url)
+            if cached is not None and cached[1] is not None and cached[1].end + timedelta(hours=1) < now:
+                continue  # l'orario vero è noto e la manutenzione è finita da un pezzo
             limit = NOTICE_REFRESH_SOON if day <= now.date() + timedelta(days=1) else NOTICE_REFRESH_LATER
             if cached is not None and now - cached[0] < limit:
                 continue
@@ -922,7 +901,7 @@ class MainWindow(FluentWindow):
         )
 
     def _effective_statuses(self) -> dict:
-        """Gli stati dell'API, con la stima al posto di "online" mentre dura la finestra."""
+        """Gli stati di base (nessuna manutenzione), con la manutenzione al posto loro mentre dura la finestra."""
         return apply_estimate(self._server_statuses, self._current_estimate())
 
     def _update_estimate_controls(self) -> None:
@@ -930,11 +909,7 @@ class MainWindow(FluentWindow):
         estimate = self._current_estimate(now)
         day = self._upcoming_maintenance_date
         ended_early = bool(day and self._estimate_adjust.get(day, (None, None))[1] is not None)
-        api_confirms = any(
-            self._server_statuses.get(region) is not None and self._server_statuses[region].in_maintenance
-            for region in ESTIMATED_REGIONS
-        )
-        if self._server_error or ended_early or api_confirms or not adjustable(estimate, now):
+        if ended_early or not adjustable(estimate, now):
             self.bdo_page.set_estimate_controls(False)
             return
         start = estimate.start.astimezone().strftime("%H:%M")
@@ -946,14 +921,11 @@ class MainWindow(FluentWindow):
     def _update_maintenance_info(self) -> None:
         """Blocco della scheda BDO: titolo "Manutenzione [temporanea] · oggi, 10:00 – 12:00" e motivo."""
         estimate = self._current_estimate()
-        if self._server_error or estimate is None or estimate.phase == OVER:
+        if estimate is None or estimate.phase == OVER:
             self.bdo_page.set_maintenance_info(None, "", "", "")
             return
         temporary = self._upcoming_maintenance_temporary
-        in_progress = estimate.phase == ACTIVE or any(
-            self._server_statuses.get(region) is not None and self._server_statuses[region].in_maintenance
-            for region in ESTIMATED_REGIONS
-        )
+        in_progress = estimate.phase == ACTIVE
         when = day_text(
             self._upcoming_maintenance_date, date.today(), self._upcoming_maintenance_date.strftime("%d-%m-%Y")
         ).lower()
@@ -963,12 +935,7 @@ class MainWindow(FluentWindow):
             start=estimate.start.astimezone().strftime("%H:%M"),
             end=estimate.end.astimezone().strftime("%H:%M"),
         )
-        api_confirms = any(
-            self._server_statuses.get(region) is not None and self._server_statuses[region].in_maintenance
-            and not self._server_statuses[region].estimated
-            for region in ESTIMATED_REGIONS
-        )
-        source = "bdo.source.api" if api_confirms else "bdo.source.official" if estimate.official else "bdo.source.estimate"
+        source = "bdo.source.official" if estimate.official else "bdo.source.estimate"
         schedule = self._published_schedule()
         color = COLOR_MAINTENANCE if in_progress else announced_color(temporary)
         self.bdo_page.set_maintenance_info(title, color, schedule.reason if schedule is not None else "", tr(source))
@@ -1002,33 +969,19 @@ class MainWindow(FluentWindow):
         region = self._server_region()
         label = tr(f"region.{region}")
         effective = self._effective_statuses()
-        if self._server_error:
-            text, color = describe_error(self._server_error)
-            self.server_footer.set_state("", text, color)
-        else:
-            text, color = describe_region(effective.get(region))
-            self.server_footer.set_state(label, text, color)
-            if effective:
-                self.bdo_page.show_status(effective)
+        text, color = describe_region(effective.get(region))
+        self.server_footer.set_state(label, text, color)
+        self.bdo_page.show_status(effective)
         self.bdo_page.set_region(label)
         self._update_estimate_controls()
         self._update_maintenance_info()
         self._update_dashboard_bdo()
 
     def _on_footer_clicked(self) -> None:
-        # Senza chiave la scheda BDO ripete solo lo stesso messaggio "configura la
-        # chiave": conviene portare direttamente dove si inserisce, in Impostazioni.
-        if get_setting(self.conn, API_KEY_SETTING):
-            self.switchTo(self.bdo_page)
-        else:
-            self.switchTo(self.settings_page)
+        self.switchTo(self.bdo_page)
 
     def _update_dashboard_bdo(self) -> None:
         region = self._server_region()
-        if self._server_error:
-            self.dashboard_page.set_bdo("", None, [describe_error(self._server_error)[0]])
-            self._update_maintenance_banner(None)
-            return
         region_status = self._effective_statuses().get(region)
         text, detail, color = describe_region_parts(region_status, self._upcoming_maintenance_temporary)
         lines = [tr(f"region.{region}")]
@@ -1129,12 +1082,9 @@ class MainWindow(FluentWindow):
 
     def _show_back_online_banner(self, region: str | None, estimate) -> None:
         """Banner verde per 30 minuti dopo la fine di una manutenzione: certo se la fine è stata
-        confermata (a mano o dall'API), "dovrebbero" se si basa solo sull'orario previsto."""
+        confermata a mano ("È già finita"), "dovrebbero" se si basa solo sull'orario previsto."""
         now = datetime.now(timezone.utc)
-        seen = self._back_online_at.get(region or "")
-        if seen is not None and now - seen < BACK_ONLINE_BANNER:
-            text = tr("dash.back_online")
-        elif recently_finished(estimate, now):
+        if recently_finished(estimate, now):
             if estimate.confirmed:
                 text = tr("dash.back_online")
             else:
@@ -1149,14 +1099,14 @@ class MainWindow(FluentWindow):
             set_setting(self.conn, API_KEY_SETTING, key)
         else:
             delete_setting(self.conn, API_KEY_SETTING)
-            self._server_statuses = {}
-        self._refresh_server_status()
+            self._on_guild(ERROR_NO_KEY)  # senza chiave il confronto con la gilda non si può fare
+        self._refresh_bdo()
 
     def _on_server_region_changed(self, region: str) -> None:
         set_setting(self.conn, SERVER_REGION_SETTING, region)
         self._refresh_timers()  # reset e boss dipendono dalla regione
         self._update_server_footer()
-        self._refresh_server_status()
+        self._refresh_bdo()
 
     def _on_changelog(self) -> None:
         ChangelogDialog(self).exec()

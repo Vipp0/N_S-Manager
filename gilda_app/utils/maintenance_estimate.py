@@ -1,11 +1,12 @@
-"""Stima dell'orario della manutenzione, per quando l'API dice "online" a server spenti.
+"""Stato dei server NA/EU dedotto dagli avvisi ufficiali di manutenzione.
 
-bdoalerts.net segnala la manutenzione solo quando se ne accorge (spesso mai), mentre gli
-avvisi ufficiali danno la data ma non l'ora. Gli orari reali sono però quasi sempre gli stessi:
-nel giorno di una manutenzione annunciata, dentro quella finestra, se l'API dice online lo
-stato mostrato è "in manutenzione (stimata)". Se l'API dice invece manutenzione, vale l'API.
+Il gioco non pubblica uno stato dei server leggibile: si sa solo quando una manutenzione è
+annunciata (data nel titolo dell'avviso, orario nella pagina dell'avviso, oppure una stima).
+Fuori da una manutenzione annunciata lo stato è "nessuna manutenzione" (baseline_statuses),
+dentro la finestra diventa "in manutenzione" (apply_estimate). Un guasto non annunciato non
+si può vedere.
 
-L'orario è ancorato all'ora della costa ovest degli Stati Uniti (Pacific Time): gli avvisi
+Se l'avviso non scrive l'orario si usa quello solito, che è quasi sempre lo stesso: è ancorato all'ora della costa ovest degli Stati Uniti (Pacific Time): gli avvisi
 ufficiali la elencano per prima, "01:00 - 05:00 PT", e la stessa manutenzione è 09:00-13:00 UTC
 d'inverno e 08:00-12:00 UTC d'estate (verificato su avvisi di gennaio e di ottobre). In Italia
 si legge quasi sempre 10:00-14:00, ma per qualche giorno l'anno (la settimana tra il cambio
@@ -162,9 +163,15 @@ def adjustable(estimate: Estimate | None, now: datetime) -> bool:
     return estimate is not None and estimate.start <= now < estimate.end + GRACE_AFTER_END
 
 
+def baseline_statuses() -> dict[str, RegionStatus]:
+    """Lo stato di partenza delle regioni di cui si conoscono gli avvisi: nessuna manutenzione.
+    Le altre (console, Corea...) non hanno uno stato: la scheda le mostra come "n/d"."""
+    return {region: RegionStatus(in_maintenance=False) for region in ESTIMATED_REGIONS}
+
+
 def apply_estimate(statuses: dict[str, RegionStatus], estimate: Estimate | None) -> dict[str, RegionStatus]:
-    """Copia di `statuses` in cui le regioni che l'API dà online sono segnate in manutenzione
-    stimata, se la finestra stimata è in corso. Non tocca mai quello che dice l'API."""
+    """Copia di `statuses` in cui le regioni senza manutenzione sono segnate in manutenzione
+    (da avviso o stimata), se la finestra è in corso."""
     if estimate is None or estimate.phase != ACTIVE:
         return statuses
     result = dict(statuses)

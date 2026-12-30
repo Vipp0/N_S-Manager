@@ -117,14 +117,13 @@ def test_news_work_without_an_api_key(qapp, window, monkeypatch):
         qapp.processEvents()
         time.sleep(0.01)
     window._news_standby_until = None
-    window._refresh_server_status()  # nessuna chiave salvata
+    window._refresh_bdo()  # nessuna chiave salvata
     deadline = time.time() + 5
     while window._news_busy and time.time() < deadline:
         qapp.processEvents()
         time.sleep(0.01)
     qapp.processEvents()
     assert "Prova avviso" in window.bdo_page._news_list.text()
-    assert window._server_error == "no_key"  # lo stato dei server resta in attesa di una chiave
 
 
 def test_timers_are_computed_in_the_program_and_follow_the_region(qapp, window):
@@ -159,6 +158,46 @@ def test_boss_table_warning_shows_only_when_the_official_page_was_edited_later(q
     assert not page._boss_warning.isHidden() and "03-11-2026" in page._boss_warning.text()
     window._on_table_edit(TABLE_EDIT)
     assert page._boss_warning.isHidden()
+
+
+def test_server_status_comes_from_the_notices_and_needs_no_key(qapp, window, monkeypatch):
+    import time
+    from datetime import date, datetime, timedelta, timezone
+
+    from gilda_app.ui import main_window as mw
+    from gilda_app.i18n import tr
+    from gilda_app.utils.bdo_news import NewsItem
+    from gilda_app.utils.bdo_notice import PublishedSchedule
+
+    def footer():
+        return window.server_footer._value.text()
+
+    window._on_server_region_changed("eu")
+    assert tr("server.online") in footer()  # nessuna manutenzione annunciata (e nessuna chiave salvata)
+    assert not window._effective_statuses()["eu"].in_maintenance
+    # un avviso di manutenzione di oggi con l'orario in corso: lo stato diventa "in manutenzione"
+    today, now = date.today(), datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        mw, "fetch_schedule",
+        lambda url, day: PublishedSchedule(day, now - timedelta(hours=1), now + timedelta(hours=2)),
+    )
+    item = NewsItem("Maintenance di prova", "https://www.naeu.playblackdesert.com/x", today, True, today)
+    def wait_for_notice():
+        deadline = time.time() + 5
+        while window._notice_busy and time.time() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+        qapp.processEvents()
+
+    window._on_news([item])  # l'orario vero si legge dall'avviso, a qualunque ora del giorno
+    wait_for_notice()
+    window._on_news([item])  # e al giro di notizie dopo l'avviso entra nello stato
+    wait_for_notice()
+    assert window._effective_statuses()["eu"].in_maintenance and window._effective_statuses()["eu"].official
+    assert tr("server.online") not in footer()
+    assert not window.bdo_page._estimate_box.isHidden()  # i pulsanti "+1 ora" / "È già finita"
+    window._on_server_region_changed("kr")  # altre regioni: nessuno stato
+    assert tr("server.unknown") in footer()
 
 
 def test_bdo_page_maintenance_block_shows_and_hides(qapp, window):

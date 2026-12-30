@@ -700,7 +700,6 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "bdo.source.official": {"it": "Fonte: avviso ufficiale sul sito", "en": "Source: official notice on the site"},
     "bdo.source.estimate": {"it": "Fonte: stima del programma", "en": "Source: the program's estimate"},
-    "bdo.source.api": {"it": "Fonte: servizio esterno (API)", "en": "Source: external service (API)"},
     "bdo.patch_title": {"it": "Ultime patch note", "en": "Latest patch notes"},
     "bdo.patch_hint": {
         "it": "Cosa cambia a ogni manutenzione: clicca il titolo per aprire l'avviso sul sito.",
@@ -808,7 +807,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "bdo.profile.life_skill_mastery": {"it": "maestria {mastery}", "en": "mastery {mastery}"},
     "bdo.refresh": {"it": "Aggiorna ora", "en": "Refresh now"},
     "footer.server_status": {"it": "Stato server", "en": "Server status"},
-    "server.online": {"it": "Online", "en": "Online"},
+    "server.online": {"it": "Nessuna manutenzione", "en": "No maintenance"},
     "server.maintenance": {"it": "In manutenzione", "en": "Under maintenance"},
     "server.maintenance_remaining": {"it": "In manutenzione (fine tra {time})", "en": "Under maintenance ({time} left)"},
     "server.headline.maintenance": {"it": "In manutenzione", "en": "Under maintenance"},
@@ -824,10 +823,6 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "maint.basis.estimated": {"it": "orario stimato", "en": "estimated times"},
     "maint.basis.official": {"it": "orario dell'avviso", "en": "times from the notice"},
-    "bdo.estimate.running_official": {
-        "it": "Manutenzione dalle {start} alle {end} (ora del tuo PC), secondo l'avviso ufficiale: il servizio esterno non la segnala, quindi lo stato dei server qui sopra viene dall'avviso.",
-        "en": "Maintenance from {start} to {end} (your PC's time), per the official notice: the external service does not report it, so the server status above comes from the notice.",
-    },
     "server.maintenance_estimated": {"it": "In manutenzione (stimata)", "en": "Under maintenance (estimated)"},
     "server.maintenance_estimated_remaining": {
         "it": "In manutenzione, stimata (fine tra {time})",
@@ -837,12 +832,6 @@ STRINGS: dict[str, dict[str, str]] = {
         "it": "⚠ Manutenzione annunciata: {when}, dalle {start} alle {end} ({basis})",
         "en": "⚠ Maintenance announced: {when}, from {start} to {end} ({basis})",
     },
-    "bdo.estimate.running": {
-        "it": "Manutenzione stimata dalle {start} alle {end} (ora del tuo PC): il servizio esterno non la segnala, "
-        "quindi lo stato dei server qui sopra è una stima.",
-        "en": "Maintenance estimated from {start} to {end} (your PC's time): the external service does not report it, "
-        "so the server status above is an estimate.",
-    },
     "bdo.estimate.over": {
         "it": "L'orario previsto è finito alle {end}. I server sono ancora fuori servizio?",
         "en": "The planned time ended at {end}. Are the servers still down?",
@@ -850,8 +839,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "bdo.estimate.extend": {"it": "+1 ora", "en": "+1 hour"},
     "bdo.estimate.finished": {"it": "È già finita", "en": "It is already over"},
     "settings.bdo_maint_label": {
-        "it": "Orario della manutenzione, usato solo se il servizio esterno dice \"online\" durante una manutenzione annunciata (NA/EU)",
-        "en": "Maintenance time, used only if the external service says \"online\" during an announced maintenance (NA/EU)",
+        "it": "Orario della manutenzione, usato per lo stato dei server solo se l'avviso ufficiale non lo scrive (NA/EU)",
+        "en": "Maintenance time, used for the server status only if the official notice does not state it (NA/EU)",
     },
     "settings.bdo_maint_start": {"it": "Inizio (ora di Los Angeles)", "en": "Start (Los Angeles time)"},
     "settings.bdo_maint_temp_hours": {"it": "Se temporanea (ore)", "en": "If temporary (hours)"},
@@ -894,9 +883,9 @@ STRINGS: dict[str, dict[str, str]] = {
     "region.asia": {"it": "Asia (PC)", "en": "Asia (PC)"},
     "settings.bdo_title": {"it": "Server BDO (bdoalerts.net)", "en": "BDO servers (bdoalerts.net)"},
     "settings.bdo_hint": {
-        "it": "Chiave API personale di bdoalerts.net, usata per mostrare lo stato dei server. "
+        "it": "Chiave API personale di bdoalerts.net, usata solo per il confronto con la gilda in gioco (il resto della scheda BDO non ne ha bisogno). "
         "Resta solo su questo computer, nel database locale: prima di dare a qualcuno il database usa \"Rimuovi chiave\".",
-        "en": "Your personal bdoalerts.net API key, used to show the server status. "
+        "en": "Your personal bdoalerts.net API key, used only for the in-game guild comparison (the rest of the BDO page does not need it). "
         "It stays only on this computer, in the local database: use \"Remove key\" before giving the database to anyone.",
     },
     "settings.bdo_key_remove": {"it": "Rimuovi chiave", "en": "Remove key"},

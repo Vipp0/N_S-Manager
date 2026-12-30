@@ -60,9 +60,9 @@ def timer_summary_lines(resets: ResetTimers | None, bosses: BossTimers | None, n
 
 
 class BdoPage(OrnamentedPage, QWidget):
-    """Scheda con i dati presi dall'API di bdoalerts.net. Costruita a blocchi (una card
-    per funzione): oggi solo lo stato dei server, le prossime funzioni si aggiungono
-    come nuove card sotto senza toccare le altre."""
+    """Scheda BDO: stato dei server (dedotto dagli avvisi), timer, notizie e confronto con la gilda.
+    Costruita a blocchi (una card per funzione): le nuove funzioni si aggiungono come card sotto
+    senza toccare le altre."""
 
     refresh_requested = Signal()
     estimate_extend_requested = Signal()
@@ -222,8 +222,6 @@ class BdoPage(OrnamentedPage, QWidget):
         layout.addWidget(news_card)
         layout.addStretch(1)
 
-        self.show_error("no_key")
-
     def set_region(self, region_label: str) -> None:
         """Nome della regione scelta in Impostazioni (quella mostrata nel footer), da
         indicare accanto ai timer: sono calcolati per quella regione, non per tutte."""
@@ -247,12 +245,6 @@ class BdoPage(OrnamentedPage, QWidget):
             self._estimate_label.setText(text)
             self._estimate_label.setVisible(bool(text))
             self._finished_btn.setVisible(can_finish)
-
-    def show_error(self, kind: str) -> None:
-        """Errore (o chiave mancante): le regioni tornano "n/d" e sotto compare il motivo."""
-        for region in REGIONS:
-            self._set_value(region, tr("server.unknown"), COLOR_UNKNOWN)
-        self._message.setText(describe_error(kind)[0])
 
     def show_news(self, items: list[NewsItem], upcoming: NewsItem | None) -> None:
         """upcoming: l'annuncio da mettere in evidenza (lo sceglie MainWindow: vedi pick_current)."""

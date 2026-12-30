@@ -526,7 +526,7 @@ class DashboardPage(QWidget):
         self._info_columns = 1
         self._cover_layout_key = None
         self._reflow(1)
-        self.set_bdo("", None, [tr("server.error.no_key")])
+        self.set_bdo("", None, [tr("server.unknown")])
         self.set_timers([])
 
     # -- tema stagionale -----------------------------------------------------
@@ -709,7 +709,7 @@ class DashboardPage(QWidget):
         )
 
     def set_timers(self, lines: list[str]) -> None:
-        self._info_cards["info_timers"].set_content("", lines or [tr("server.error.no_key")])
+        self._info_cards["info_timers"].set_content("", lines or [tr("server.unknown")])
 
     def set_bdo(self, value: str, color: str | None, lines: list[str], announce_color: str | None = None) -> None:
         """announce_color: colore dell'ultima riga (manutenzione annunciata), in evidenza."""

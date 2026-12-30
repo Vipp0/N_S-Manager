@@ -6,6 +6,13 @@ usa il programma, non i dettagli tecnici del come."""
 
 CHANGELOG: list[dict] = [
     {
+        "version": "3.0.5",
+        "date": "30-12-2026",
+        "notes": [
+            "Stato dei server (in basso, nella scheda BDO e nel riquadro BDO della dashboard) e banner della manutenzione: ora si ricavano dagli avvisi ufficiali, senza chiave API e senza servizi esterni. Fuori da una manutenzione annunciata c'è scritto \"Nessuna manutenzione\" (non più \"Online\": un guasto non annunciato non si può vedere); durante la manutenzione annunciata diventa \"In manutenzione, secondo l'avviso\" con il tempo che manca, e restano i pulsanti \"+1 ora\" e \"È già finita\". Vale per EU e NA; per le altre regioni compare \"n/d\". Una manutenzione annunciata a giornata iniziata (per esempio una temporanea nel pomeriggio) ora viene riconosciuta leggendone l'orario dall'avviso, anche se cade fuori dall'orario solito. La chiave API di bdoalerts.net serve solo più per il confronto con la gilda in gioco.",
+        ],
+    },
+    {
         "version": "3.0.4",
         "date": "30-12-2026",
         "notes": [
