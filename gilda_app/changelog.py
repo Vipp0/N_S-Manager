@@ -6,6 +6,13 @@ usa il programma, non i dettagli tecnici del come."""
 
 CHANGELOG: list[dict] = [
     {
+        "version": "3.0.4",
+        "date": "30-12-2026",
+        "notes": [
+            "Scheda BDO e dashboard: i timer (reset giornaliero e settimanale, consegna imperiale, reset commercio e baratto, ciclo giorno/notte e prossimi boss) ora si calcolano dentro il programma dagli orari fissi del gioco, presi dal sito ufficiale, e funzionano senza chiave API. Valgono per le regioni EU e NA; con le altre compare un messaggio. Gli orari dei boss sono la tabella ufficiale (ora dell'Europa centrale o del Pacifico, con il cambio d'ora). Se il sito ufficiale modifica quella tabella, sotto l'elenco dei boss compare un avviso: gli orari potrebbero non essere aggiornati. Il reset di Black Shrine non c'è più: non esiste una fonte sicura per il suo orario.",
+        ],
+    },
+    {
         "version": "3.0.3",
         "date": "30-12-2026",
         "notes": [

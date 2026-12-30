@@ -8,6 +8,7 @@ from qfluentwidgets import BodyLabel, CardWidget, CaptionLabel, FluentIcon as FI
 from gilda_app.i18n import tr
 from gilda_app.ui.season_decor import DecorItem, DecorOverlay, snow, OrnamentedPage
 from gilda_app.ui.server_status_footer import (
+    COLOR_ANNOUNCED,
     COLOR_MAINTENANCE,
     COLOR_UNKNOWN,
     announced_color,
@@ -171,6 +172,12 @@ class BdoPage(OrnamentedPage, QWidget):
         self._boss_label = QLabel(boss_card)
         self._boss_label.setTextFormat(Qt.RichText)
         boss_layout.addWidget(self._boss_label)
+        # Compare solo se la pagina ufficiale della tabella dei boss è stata modificata dopo quella trascritta nel programma.
+        self._boss_warning = QLabel(boss_card)
+        self._boss_warning.setWordWrap(True)
+        self._boss_warning.setStyleSheet(f"color: {COLOR_ANNOUNCED};")
+        self._boss_warning.hide()
+        boss_layout.addWidget(self._boss_warning)
         boss_layout.addStretch(1)
         self._timers_hint = CaptionLabel("", boss_card)
         self.set_region(tr(f"region.{DEFAULT_REGION}"))
@@ -310,6 +317,11 @@ class BdoPage(OrnamentedPage, QWidget):
     def set_timer_data(self, resets: ResetTimers | None, bosses: BossTimers | None, error: str | None) -> None:
         self._resets, self._bosses, self._timer_error = resets, bosses, error
         self.render_timers()
+
+    def set_boss_warning(self, text: str) -> None:
+        """Avviso sotto l'elenco dei boss (tabella ufficiale cambiata); testo vuoto lo nasconde."""
+        self._boss_warning.setText(text)
+        self._boss_warning.setVisible(bool(text))
 
     def render_timers(self) -> None:
         """Ridisegna i conti alla rovescia dagli orari assoluti in cache: chiamato ogni

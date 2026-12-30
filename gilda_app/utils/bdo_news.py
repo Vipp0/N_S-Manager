@@ -171,7 +171,7 @@ def parse_news_page(page: str) -> list[NewsItem]:
     return items
 
 
-def _download_page(url: str) -> str:
+def download_page(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "Night-Shade-Manager", "Accept-Language": "en-US"})
     try:
         with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
@@ -185,4 +185,4 @@ def _download_page(url: str) -> str:
 
 def fetch_news(board_type: int = NOTICES_BOARD_TYPE, limit: int = NEWS_LIMIT) -> list[NewsItem]:
     """Gli ultimi `limit` avvisi della bacheca `board_type` (1 avvisi, 2 aggiornamenti). Solleva solo ApiError."""
-    return parse_news_page(_download_page(f"{SITE_NEWS_URL}?boardType={int(board_type)}"))[:limit]
+    return parse_news_page(download_page(f"{SITE_NEWS_URL}?boardType={int(board_type)}"))[:limit]

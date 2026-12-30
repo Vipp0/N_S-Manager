@@ -64,7 +64,7 @@ def test_fetch_news_reads_the_requested_board_and_cuts_to_the_limit():
         seen.append(url)
         return news_page(*[(f"Titolo {n}", OFFICIAL + str(n), "Dec 29, 2026 (UTC)") for n in range(30)])
 
-    with patch.object(news, "_download_page", fake_download):
+    with patch.object(news, "download_page", fake_download):
         assert len(news.fetch_news()) == news.NEWS_LIMIT
         assert len(news.fetch_news(news.PATCH_NOTES_BOARD_TYPE, news.PATCH_NOTES_LIMIT)) == news.PATCH_NOTES_LIMIT
     assert seen[0].endswith("?boardType=1") and seen[1].endswith("?boardType=2")
@@ -84,7 +84,7 @@ def _http_error(code):
 def test_download_errors_become_a_kind_the_window_understands(failure, kind):
     with patch.object(news.urllib.request, "urlopen", side_effect=failure):
         with pytest.raises(ApiError) as caught:
-            news._download_page("https://www.naeu.playblackdesert.com/x")
+            news.download_page("https://www.naeu.playblackdesert.com/x")
     assert caught.value.kind == kind
 
 
@@ -100,7 +100,7 @@ def test_patch_notes_use_the_updates_board():
             ("Patch Notes - October 1, 2026", OFFICIAL + "4", "Oct 1, 2026 (UTC)"),
         )
 
-    with patch.object(news, "_download_page", fake_download):
+    with patch.object(news, "download_page", fake_download):
         items = news.fetch_news(news.PATCH_NOTES_BOARD_TYPE, news.PATCH_NOTES_LIMIT)
     assert seen[0].endswith("?boardType=2")
     assert [i.title for i in items][0] == "Patch Notes - October 22, 2026" and items[0].posted == date(2026, 10, 22)

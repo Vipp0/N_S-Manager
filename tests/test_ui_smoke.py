@@ -25,6 +25,7 @@ def window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(mw, "refresh_holidays_if_needed", lambda path: False)
     monkeypatch.setattr(mw, "fetch_latest_release", lambda: None)
     monkeypatch.setattr(mw, "fetch_news", _offline_news)
+    monkeypatch.setattr(mw, "fetch_table_edit", lambda: None)
     db = tmp_path / "gilda.db"
     from qfluentwidgets import setThemeColor, themeColor
 
@@ -124,6 +125,40 @@ def test_news_work_without_an_api_key(qapp, window, monkeypatch):
     qapp.processEvents()
     assert "Prova avviso" in window.bdo_page._news_list.text()
     assert window._server_error == "no_key"  # lo stato dei server resta in attesa di una chiave
+
+
+def test_timers_are_computed_in_the_program_and_follow_the_region(qapp, window):
+    from gilda_app.i18n import tr
+    from gilda_app.ui.server_status_footer import describe_error
+
+    page = window.bdo_page
+    assert window._timers_error is None and window._resets is not None and window._bosses.upcoming  # nessuna chiave
+    assert tr("timer.daily_reset") in page._reset_label.text() and tr("timer.cycle_label") in page._reset_label.text()
+    assert window._bosses.upcoming[0].names[0] in page._boss_label.text()  # il prossimo boss è in elenco
+    summary = window.dashboard_page._info_cards["info_timers"]._lines.text()
+    assert tr("timer.daily_reset") in summary
+    window._on_server_region_changed("kr")  # il sito ufficiale pubblica gli orari solo per NA ed EU
+    assert window._resets is None and window._bosses is None
+    assert describe_error("region_unsupported")[0] in page._reset_label.text()
+    window._on_server_region_changed("na")
+    assert window._timers_error is None and window._bosses.upcoming
+
+
+def test_boss_table_warning_shows_only_when_the_official_page_was_edited_later(qapp, window):
+    from datetime import datetime, timezone
+
+    from gilda_app.utils.bdo_schedule import TABLE_EDIT
+
+    page = window.bdo_page
+    assert page._boss_warning.isHidden()
+    window._on_table_edit(None)  # pagina illeggibile: niente avviso
+    assert page._boss_warning.isHidden()
+    window._on_table_edit(TABLE_EDIT)  # la tabella trascritta è ancora quella ufficiale
+    assert page._boss_warning.isHidden()
+    window._on_table_edit(datetime(2026, 11, 3, 10, 0, tzinfo=timezone.utc))
+    assert not page._boss_warning.isHidden() and "03-11-2026" in page._boss_warning.text()
+    window._on_table_edit(TABLE_EDIT)
+    assert page._boss_warning.isHidden()
 
 
 def test_bdo_page_maintenance_block_shows_and_hides(qapp, window):
@@ -457,6 +492,7 @@ def test_the_saved_accent_colour_is_used_at_startup(qapp, tmp_path, monkeypatch)
     monkeypatch.setattr(mw, "refresh_holidays_if_needed", lambda path: False)
     monkeypatch.setattr(mw, "fetch_latest_release", lambda: None)
     monkeypatch.setattr(mw, "fetch_news", _offline_news)
+    monkeypatch.setattr(mw, "fetch_table_edit", lambda: None)
     db = tmp_path / "gilda.db"
     conn = connect(db)
     set_setting(conn, "season_mode", "off")

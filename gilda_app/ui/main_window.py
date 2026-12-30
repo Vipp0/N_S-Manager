@@ -106,7 +106,14 @@ from gilda_app.utils.bdo_news import (
     upcoming_maintenances,
 )
 from gilda_app.utils.bdo_notice import PublishedSchedule, fetch_schedule
-from gilda_app.utils.bdo_timers import fetch_boss_timers, fetch_reset_timers
+from gilda_app.utils.bdo_schedule import (
+    ERROR_REGION_UNSUPPORTED,
+    SUPPORTED_REGIONS,
+    compute_boss_timers,
+    compute_reset_timers,
+    fetch_table_edit,
+    table_outdated,
+)
 from gilda_app.utils.bdoalerts_api import ERROR_BAD_RESPONSE, ERROR_NO_KEY, ApiError
 from gilda_app.utils.maintenance_estimate import (
     ACTIVE,
@@ -157,6 +164,8 @@ NOTICE_REFRESH_SOON = timedelta(minutes=15)
 NOTICE_REFRESH_LATER = timedelta(hours=6)
 # Le patch notes escono una volta a settimana: basta rileggerle ogni ora.
 PATCH_NOTES_REFRESH = timedelta(hours=1)
+# La tabella dei boss si cambia di rado: basta guardare ogni tanto se la pagina ufficiale è stata modificata.
+TABLE_CHECK_REFRESH = timedelta(hours=6)
 # Se il sito ufficiale cambia struttura le notizie vanno in standby: si riprova solo ogni ora
 # (o subito, con il pulsante Aggiorna) invece che ogni cinque minuti, in attesa di una correzione.
 NEWS_STANDBY = timedelta(hours=1)
@@ -182,9 +191,8 @@ class _NewsSignal(QObject):
     finished = Signal(object)
 
 
-class _TimersSignal(QObject):
-    # (ResetTimers | kind, BossTimers | kind): ogni metà è i dati oppure il "kind" dell'errore.
-    finished = Signal(object)
+class _TableEditSignal(QObject):
+    finished = Signal(object)  # datetime dell'ultima modifica della tabella ufficiale dei boss, oppure None
 
 
 class _NoticeSignal(QObject):
@@ -567,8 +575,9 @@ class MainWindow(FluentWindow):
         self._guild_error: str | None = None
         self._guild_signal = _GuildSignal()
         self._guild_signal.finished.connect(self._on_guild)
-        self._timers_signal = _TimersSignal()
-        self._timers_signal.finished.connect(self._on_timers)
+        self._table_edit_signal = _TableEditSignal()
+        self._table_edit_signal.finished.connect(self._on_table_edit)
+        self._table_last_check: datetime | None = None
         self._news_signal = _NewsSignal()
         self._news_signal.finished.connect(self._on_news)
         self.server_footer = ServerStatusFooter(self)
@@ -593,12 +602,13 @@ class MainWindow(FluentWindow):
         self._server_timer = QTimer(self)
         self._server_timer.timeout.connect(self._refresh_server_status)
         self._server_timer.start(SERVER_STATUS_INTERVAL_MS)
-        # I conti alla rovescia si ricalcolano ogni mezzo minuto dagli orari già scaricati.
+        # Reset, ciclo e boss si calcolano nel programma dagli orari fissi del gioco, ogni mezzo minuto.
         self._timers_tick = QTimer(self)
-        self._timers_tick.timeout.connect(self._render_timers)
+        self._timers_tick.timeout.connect(self._refresh_timers)
         # Anche lo stato stimato dipende dall'ora: va ricontrollato senza aspettare l'API.
         self._timers_tick.timeout.connect(self._update_server_footer)
         self._timers_tick.start(TIMERS_TICK_MS)
+        self._refresh_timers()
         self._refresh_server_status()
 
         # Il programma resta spesso aperto per giorni: senza questo controllo, "oggi" nel
@@ -623,13 +633,12 @@ class MainWindow(FluentWindow):
     def _refresh_server_status(self) -> None:
         """Richiesta in un thread a parte (mai bloccare l'interfaccia). La chiave si
         legge qui, nel thread Qt, perché la connessione sqlite non è usabile altrove.
-        Senza chiave non parte nessuna richiesta a bdoalerts (stato server, timer, gilda);
-        le notizie dal sito ufficiale partono comunque."""
+        Senza chiave non parte nessuna richiesta a bdoalerts (stato server, gilda); le notizie dal
+        sito ufficiale partono comunque, e i timer si calcolano nel programma."""
         self._refresh_news()  # le notizie vengono dal sito ufficiale: non servono la chiave
         api_key = get_setting(self.conn, API_KEY_SETTING)
         if not api_key:
             self._on_server_status(ERROR_NO_KEY)
-            self._on_timers((ERROR_NO_KEY, ERROR_NO_KEY))
             return
         if self._server_busy:
             return
@@ -653,11 +662,14 @@ class MainWindow(FluentWindow):
             return
         self._news_busy = True
         patches_due = self._patch_last_fetch is None or now - self._patch_last_fetch >= PATCH_NOTES_REFRESH
-        threading.Thread(target=self._news_worker, args=(patches_due,), daemon=True).start()
+        table_due = self._table_last_check is None or now - self._table_last_check >= TABLE_CHECK_REFRESH
+        threading.Thread(target=self._news_worker, args=(patches_due, table_due), daemon=True).start()
 
-    def _news_worker(self, patches_due: bool) -> None:
+    def _news_worker(self, patches_due: bool, table_due: bool = False) -> None:
         # Le patch notes sono secondarie e si emettono prima: _on_news (l'ultima) libera il thread per il giro dopo.
         try:
+            if table_due:
+                self._table_edit_signal.finished.emit(fetch_table_edit())
             if patches_due:
                 self._patch_signal.finished.emit(
                     self._fetch_or_kind(fetch_news, PATCH_NOTES_BOARD_TYPE, PATCH_NOTES_LIMIT)
@@ -680,11 +692,6 @@ class MainWindow(FluentWindow):
 
     def _server_status_worker(self, api_key: str, region: str, guild_name: str) -> None:
         self._server_status_signal.finished.emit(self._fetch_or_kind(fetch_server_status, api_key))
-        # Reset e boss: l'API accetta il nome della regione con il trattino basso.
-        api_region = region.replace("-", "_")
-        resets = self._fetch_or_kind(fetch_reset_timers, api_key, api_region)
-        bosses = self._fetch_or_kind(fetch_boss_timers, api_key, api_region)
-        self._timers_signal.finished.emit((resets, bosses))
         if guild_name:
             self._guild_signal.finished.emit(self._fetch_or_kind(fetch_guild, api_key, region, guild_name))
         else:
@@ -733,24 +740,30 @@ class MainWindow(FluentWindow):
             delete_setting(self.conn, GUILD_NAME_SETTING)
         self._refresh_server_status()
 
-    def _on_timers(self, result) -> None:
-        resets, bosses = result
-        error = None
-        # Un errore passeggero non cancella gli ultimi dati validi: si continua a
-        # mostrare i conti alla rovescia calcolati dagli orari già in mano.
-        if isinstance(resets, str):
-            error = resets
-        else:
-            self._resets = resets
-        if isinstance(bosses, str):
-            error = error or bosses
-        else:
-            self._bosses = bosses
-        if error == ERROR_NO_KEY:
+    def _refresh_timers(self) -> None:
+        """Reset, ciclo giorno/notte e boss, calcolati adesso dagli orari fissi del gioco (vedi bdo_schedule.py).
+        Solo NA ed EU: per le altre regioni il sito ufficiale non pubblica gli orari."""
+        region = self._server_region()
+        if region not in SUPPORTED_REGIONS:
             self._resets = self._bosses = None
-        self._timers_error = error
-        self.bdo_page.set_timer_data(self._resets, self._bosses, error)
+            self._timers_error = ERROR_REGION_UNSUPPORTED
+        else:
+            now = datetime.now(timezone.utc)
+            self._resets = compute_reset_timers(now)
+            self._bosses = compute_boss_timers(region, now)
+            self._timers_error = None
+        self.bdo_page.set_timer_data(self._resets, self._bosses, self._timers_error)
         self._render_timers()
+
+    def _on_table_edit(self, edit) -> None:
+        """La tabella dei boss del programma è quella del 29-10-2026: se la pagina ufficiale è stata
+        modificata dopo, gli orari mostrati potrebbero essere vecchi e lo si dice sotto l'elenco."""
+        if edit is None:  # pagina non leggibile: nessun avviso, si riprova al prossimo giro
+            return
+        self._table_last_check = datetime.now(timezone.utc)
+        self.bdo_page.set_boss_warning(
+            tr("bdo.boss_table_outdated", date=edit.strftime("%d-%m-%Y")) if table_outdated(edit) else ""
+        )
 
     def _render_timers(self) -> None:
         self.bdo_page.render_timers()
@@ -1141,6 +1154,7 @@ class MainWindow(FluentWindow):
 
     def _on_server_region_changed(self, region: str) -> None:
         set_setting(self.conn, SERVER_REGION_SETTING, region)
+        self._refresh_timers()  # reset e boss dipendono dalla regione
         self._update_server_footer()
         self._refresh_server_status()
 

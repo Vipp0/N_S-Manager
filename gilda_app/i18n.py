@@ -739,7 +739,6 @@ STRINGS: dict[str, dict[str, str]] = {
     "timer.imperial_delivery": {"it": "Consegna imperiale", "en": "Imperial delivery"},
     "timer.trade_reset": {"it": "Reset commercio", "en": "Trade reset"},
     "timer.barter_reset": {"it": "Reset baratto", "en": "Barter reset"},
-    "timer.blackshrine_reset": {"it": "Reset Black Shrine", "en": "Black Shrine reset"},
     "timer.cycle_day": {"it": "Giorno, poi notte tra {time}", "en": "Day, night in {time}"},
     "timer.cycle_night": {"it": "Notte, poi giorno tra {time}", "en": "Night, day in {time}"},
     "timer.cycle_label": {"it": "Ciclo giorno/notte", "en": "Day/night cycle"},
@@ -871,6 +870,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "API key not set (Settings → BDO servers)",
     },
     "server.error.auth": {"it": "Chiave API non valida", "en": "Invalid API key"},
+    "server.error.region_unsupported": {
+        "it": "Timer disponibili solo per le regioni EU e NA",
+        "en": "Timers are only available for the EU and NA regions",
+    },
+    "bdo.boss_table_outdated": {
+        "it": "Il sito ufficiale ha modificato la tabella dei boss il {date}: gli orari qui sopra potrebbero non essere aggiornati, serve una nuova versione del programma.",
+        "en": "The official site changed the boss schedule on {date}: the times above may be out of date, the program needs an update.",
+    },
     "server.error.site_changed": {
         "it": "Il sito del gioco è cambiato: notizie in pausa, serve un aggiornamento del programma. Riprovo ogni ora.",
         "en": "The game website has changed: news are paused until the program is updated. Retrying every hour.",
